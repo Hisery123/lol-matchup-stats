@@ -10,7 +10,7 @@ npm run typecheck
 npm run dev
 ```
 
-## 打包给群友
+## 打包
 
 最省事：
 
@@ -39,7 +39,7 @@ release\
 
 详细说明见：`docs/DISTRIBUTION.md`。
 
-## 群友使用条件
+## 使用条件
 
 - Windows 10/11 64 位
 - 已打开并登录腾讯国服客户端
