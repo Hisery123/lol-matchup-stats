@@ -1,0 +1,76 @@
+{
+  "name": "lol-matchup-stats",
+  "version": "0.9.0",
+  "private": true,
+  "description": "Tencent China League of Legends personal matchup statistics desktop app",
+  "main": "./out/main/index.js",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "npm run typecheck && electron-vite build",
+    "typecheck": "npm run typecheck:node && npm run typecheck:web",
+    "typecheck:node": "tsc --noEmit -p tsconfig.node.json",
+    "typecheck:web": "vue-tsc --noEmit -p tsconfig.web.json",
+    "clean:release": "node scripts/clean-release.mjs",
+    "checksums": "node scripts/write-checksums.mjs",
+    "package:win": "npm run clean:release && npm run build && electron-builder --win nsis portable --x64 && npm run checksums",
+    "package:win:installer": "npm run clean:release && npm run build && electron-builder --win nsis --x64 && npm run checksums",
+    "package:win:portable": "npm run clean:release && npm run build && electron-builder --win portable --x64 && npm run checksums"
+  },
+  "dependencies": {
+    "vue": "3.5.39",
+    "zod": "4.4.3"
+  },
+  "devDependencies": {
+    "@types/node": "26.1.0",
+    "@vitejs/plugin-vue": "6.0.7",
+    "electron": "41.9.2",
+    "electron-vite": "5.0.0",
+    "typescript": "6.0.3",
+    "vite": "7.3.6",
+    "vue-tsc": "3.3.6",
+    "electron-builder": "^26.0.12"
+  },
+  "productName": "LOL 个人对位统计",
+  "author": "LOL Matchup Stats Contributors",
+  "license": "UNLICENSED",
+  "build": {
+    "appId": "com.lolmatchupstats.desktop",
+    "productName": "LOL 个人对位统计",
+    "executableName": "LOL-Matchup-Stats",
+    "asar": true,
+    "compression": "normal",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "out/**/*",
+      "package.json"
+    ],
+    "win": {
+      "icon": "build/app-icon.ico",
+      "target": [
+        "nsis",
+        "portable"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowElevation": true,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "LOL 个人对位统计",
+      "deleteAppDataOnUninstall": false,
+      "artifactName": "LOL-Matchup-Stats-Setup-${version}-${arch}.${ext}"
+    },
+    "portable": {
+      "requestExecutionLevel": "user",
+      "artifactName": "LOL-Matchup-Stats-Portable-${version}-${arch}.${ext}"
+    }
+  }
+}
