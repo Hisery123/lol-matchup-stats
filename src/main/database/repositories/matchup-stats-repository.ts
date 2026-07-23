@@ -10,6 +10,7 @@ import type {
   MatchupMatchListItem,
   MatchupMatchListSnapshot,
   MatchupMatchesRequest,
+  MatchupMode,
   MatchupPreviewGroup,
   MatchupPreviewSnapshot
 } from '../../../shared/contracts'
@@ -88,13 +89,18 @@ function queueLabel(queueId: number): '单双排' | '灵活排位' {
   return queueId === 440 ? '灵活排位' : '单双排'
 }
 
+function matchupModeLabel(matchupMode: MatchupMode): string {
+  return matchupMode === 'ALL_ENEMY_CHAMPIONS' ? '敌方全部英雄视角' : '常规分路对位'
+}
+
 export class MatchupStatsRepository {
   constructor(private readonly db: DatabaseSync) {}
 
   getPreview(
     playerProfileId: string,
     seasonKey: string | null = null,
-    rankedScope: RankedScope = 'SOLO_DUO'
+    rankedScope: RankedScope = 'SOLO_DUO',
+    matchupMode: MatchupMode = 'POSITIONAL'
   ): MatchupPreviewSnapshot {
     const join = seasonJoin(seasonKey)
     const seasonFilter = seasonWhere(seasonKey)
@@ -172,40 +178,10 @@ export class MatchupStatsRepository {
       )
       .all(...queryParams) as unknown as GroupRow[]
 
-    const matchupRows = this.db
-      .prepare(
-        `
-          SELECT
-            e.player_position,
-            e.player_champion_id,
-            o.enemy_position,
-            o.enemy_champion_id,
-            o.enemy_champion_name,
-            COUNT(*) AS games,
-            SUM(CASE WHEN e.player_won = 1 THEN 1 ELSE 0 END) AS wins
-          FROM player_match_eligibility e
-          INNER JOIN player_matchup_opponents o
-            ON o.player_profile_id = e.player_profile_id
-            AND o.match_key = e.match_key
-          INNER JOIN matches m ON m.match_key = e.match_key
-          ${join}
-          WHERE
-            e.player_profile_id = ?
-            ${seasonFilter}
-            ${queueFilter}
-            AND e.state = 'eligible'
-            AND e.player_position IS NOT NULL
-            AND e.player_champion_id IS NOT NULL
-          GROUP BY
-            e.player_position,
-            e.player_champion_id,
-            o.enemy_position,
-            o.enemy_champion_id,
-            o.enemy_champion_name
-          ORDER BY games DESC, o.enemy_position ASC, o.enemy_champion_id ASC
-        `
-      )
-      .all(...queryParams) as unknown as MatchupRow[]
+    const matchupRows =
+      matchupMode === 'ALL_ENEMY_CHAMPIONS'
+        ? this.getAllEnemyChampionRows(join, seasonFilter, queueFilter, queryParams)
+        : this.getPositionalMatchupRows(join, seasonFilter, queueFilter, queryParams)
 
     const groups = new Map<string, MatchupPreviewGroup>()
 
@@ -241,8 +217,10 @@ export class MatchupStatsRepository {
 
     const cachedMatchCount = eligibleMatchCount + excludedMatchCount
     const scopeLabel = rankedScopeLabel(rankedScope)
+    const modeLabel = matchupModeLabel(matchupMode)
 
     return {
+      matchupMode,
       cachedMatchCount,
       eligibleMatchCount,
       excludedMatchCount,
@@ -254,21 +232,176 @@ export class MatchupStatsRepository {
             ? `当前赛季扫描尚未发现可用的${scopeLabel}统计数据。`
             : `当前玩家还没有本地缓存的${scopeLabel}统计数据。`
           : seasonKey
-            ? `当前仅展示 ${seasonKey} 的${scopeLabel}本地数据。`
-            : `当前${scopeLabel}统计仅基于本地缓存，历史扫描尚未完成。`
+            ? `当前仅展示 ${seasonKey} 的${scopeLabel}本地数据 · ${modeLabel}。`
+            : `当前${scopeLabel}统计仅基于本地缓存 · ${modeLabel}。`
     }
+  }
+
+  private getPositionalMatchupRows(
+    join: string,
+    seasonFilter: string,
+    queueFilter: string,
+    queryParams: SQLInputValue[]
+  ): MatchupRow[] {
+    return this.db
+      .prepare(
+        `
+          SELECT
+            e.player_position,
+            e.player_champion_id,
+            o.enemy_position,
+            o.enemy_champion_id,
+            o.enemy_champion_name,
+            COUNT(*) AS games,
+            SUM(CASE WHEN e.player_won = 1 THEN 1 ELSE 0 END) AS wins
+          FROM player_match_eligibility e
+          INNER JOIN player_matchup_opponents o
+            ON o.player_profile_id = e.player_profile_id
+            AND o.match_key = e.match_key
+          INNER JOIN matches m ON m.match_key = e.match_key
+          ${join}
+          WHERE
+            e.player_profile_id = ?
+            ${seasonFilter}
+            ${queueFilter}
+            AND e.state = 'eligible'
+            AND e.player_position IS NOT NULL
+            AND e.player_champion_id IS NOT NULL
+          GROUP BY
+            e.player_position,
+            e.player_champion_id,
+            o.enemy_position,
+            o.enemy_champion_id,
+            o.enemy_champion_name
+          ORDER BY games DESC, o.enemy_position ASC, o.enemy_champion_id ASC
+        `
+      )
+      .all(...queryParams) as unknown as MatchupRow[]
+  }
+
+  private getAllEnemyChampionRows(
+    join: string,
+    seasonFilter: string,
+    queueFilter: string,
+    queryParams: SQLInputValue[]
+  ): MatchupRow[] {
+    return this.db
+      .prepare(
+        `
+          SELECT
+            player_position,
+            player_champion_id,
+            'ALL' AS enemy_position,
+            enemy_champion_id,
+            enemy_champion_name,
+            COUNT(*) AS games,
+            SUM(player_won) AS wins
+          FROM (
+            SELECT DISTINCT
+              e.match_key,
+              e.player_position,
+              e.player_champion_id,
+              p_enemy.champion_id AS enemy_champion_id,
+              p_enemy.champion_name AS enemy_champion_name,
+              CASE WHEN e.player_won = 1 THEN 1 ELSE 0 END AS player_won
+            FROM player_match_eligibility e
+            INNER JOIN player_profiles profile
+              ON profile.id = e.player_profile_id
+            INNER JOIN participants p_target
+              ON p_target.match_key = e.match_key
+              AND p_target.puuid = profile.puuid_candidate
+            INNER JOIN participants p_enemy
+              ON p_enemy.match_key = e.match_key
+              AND p_enemy.team_id != p_target.team_id
+            INNER JOIN matches m ON m.match_key = e.match_key
+            ${join}
+            WHERE
+              e.player_profile_id = ?
+              ${seasonFilter}
+              ${queueFilter}
+              AND e.state = 'eligible'
+              AND e.player_position IS NOT NULL
+              AND e.player_champion_id IS NOT NULL
+              AND profile.puuid_candidate IS NOT NULL
+          ) enemy_rows
+          GROUP BY
+            player_position,
+            player_champion_id,
+            enemy_champion_id,
+            enemy_champion_name
+          ORDER BY games DESC, enemy_champion_id ASC
+        `
+      )
+      .all(...queryParams) as unknown as MatchupRow[]
   }
 
   getMatchupMatches(
     playerProfileId: string,
     request: MatchupMatchesRequest,
     seasonKey: string | null = null,
-    rankedScope: RankedScope = 'SOLO_DUO'
+    rankedScope: RankedScope = 'SOLO_DUO',
+    _matchupMode: MatchupMode = 'POSITIONAL'
   ): MatchupMatchListSnapshot {
     const join = seasonJoin(seasonKey)
     const seasonFilter = seasonWhere(seasonKey)
     const queueIds = queueIdsForRankedScope(rankedScope)
     const queueFilter = queueWhere(queueIds)
+
+    const rows =
+      request.enemyPosition === 'ALL'
+        ? this.getAllEnemyChampionMatchDetails(
+            playerProfileId,
+            request,
+            join,
+            seasonFilter,
+            queueFilter,
+            seasonKey,
+            queueIds
+          )
+        : this.getPositionalMatchDetails(
+            playerProfileId,
+            request,
+            join,
+            seasonFilter,
+            queueFilter,
+            seasonKey,
+            queueIds
+          )
+
+    const matches = rows.map<MatchupMatchListItem>((row) => ({
+      gameId: String(row.game_id),
+      playedAtMs: Number(row.played_at),
+      result: Number(row.player_won) === 1 ? 'WIN' : 'LOSS',
+      stageLabel: null,
+      patch: normalizePatch(row.game_version),
+      durationSeconds: Number(row.game_duration),
+      queueId: Number(row.queue_id),
+      queueLabel: queueLabel(Number(row.queue_id))
+    }))
+
+    return {
+      playerPosition: request.playerPosition,
+      playerChampionId: request.playerChampionId,
+      enemyPosition: request.enemyPosition,
+      enemyChampionId: request.enemyChampionId,
+      total: matches.length,
+      matches,
+      message:
+        matches.length === 0
+          ? '没有找到组成这条统计的比赛。'
+          : `共找到 ${matches.length} 场组成该统计的比赛。`
+    }
+  }
+
+  private getPositionalMatchDetails(
+    playerProfileId: string,
+    request: MatchupMatchesRequest,
+    join: string,
+    seasonFilter: string,
+    queueFilter: string,
+    seasonKey: string | null,
+    queueIds: readonly number[]
+  ): MatchDetailRow[] {
     const queryParams: SQLInputValue[] = [
       playerProfileId,
       ...(seasonKey ? [seasonKey] : []),
@@ -279,7 +412,7 @@ export class MatchupStatsRepository {
       request.enemyChampionId
     ]
 
-    const rows = this.db
+    return this.db
       .prepare(
         `
           SELECT DISTINCT
@@ -309,29 +442,59 @@ export class MatchupStatsRepository {
         `
       )
       .all(...queryParams) as unknown as MatchDetailRow[]
+  }
 
-    const matches = rows.map<MatchupMatchListItem>((row) => ({
-      gameId: String(row.game_id),
-      playedAtMs: Number(row.played_at),
-      result: Number(row.player_won) === 1 ? 'WIN' : 'LOSS',
-      stageLabel: null,
-      patch: normalizePatch(row.game_version),
-      durationSeconds: Number(row.game_duration),
-      queueId: Number(row.queue_id),
-      queueLabel: queueLabel(Number(row.queue_id))
-    }))
+  private getAllEnemyChampionMatchDetails(
+    playerProfileId: string,
+    request: MatchupMatchesRequest,
+    join: string,
+    seasonFilter: string,
+    queueFilter: string,
+    seasonKey: string | null,
+    queueIds: readonly number[]
+  ): MatchDetailRow[] {
+    const queryParams: SQLInputValue[] = [
+      playerProfileId,
+      ...(seasonKey ? [seasonKey] : []),
+      ...queueIds,
+      request.playerPosition,
+      request.playerChampionId,
+      request.enemyChampionId
+    ]
 
-    return {
-      playerPosition: request.playerPosition,
-      playerChampionId: request.playerChampionId,
-      enemyPosition: request.enemyPosition,
-      enemyChampionId: request.enemyChampionId,
-      total: matches.length,
-      matches,
-      message:
-        matches.length === 0
-          ? '没有找到组成这条统计的比赛。'
-          : `共找到 ${matches.length} 场组成该对位统计的比赛。`
-    }
+    return this.db
+      .prepare(
+        `
+          SELECT DISTINCT
+            m.game_id,
+            COALESCE(m.game_start_timestamp, m.game_creation) AS played_at,
+            m.game_duration,
+            m.game_version,
+            m.queue_id,
+            e.player_won
+          FROM player_match_eligibility e
+          INNER JOIN player_profiles profile
+            ON profile.id = e.player_profile_id
+          INNER JOIN participants p_target
+            ON p_target.match_key = e.match_key
+            AND p_target.puuid = profile.puuid_candidate
+          INNER JOIN participants p_enemy
+            ON p_enemy.match_key = e.match_key
+            AND p_enemy.team_id != p_target.team_id
+          INNER JOIN matches m
+            ON m.match_key = e.match_key
+          ${join}
+          WHERE
+            e.player_profile_id = ?
+            ${seasonFilter}
+            ${queueFilter}
+            AND e.state = 'eligible'
+            AND e.player_position = ?
+            AND e.player_champion_id = ?
+            AND p_enemy.champion_id = ?
+          ORDER BY played_at DESC
+        `
+      )
+      .all(...queryParams) as unknown as MatchDetailRow[]
   }
 }

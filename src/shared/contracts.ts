@@ -1,6 +1,8 @@
 import type { RankedScope } from './ranked-scope'
 export type { RankedScope } from './ranked-scope'
 
+export type MatchupMode = 'POSITIONAL' | 'ALL_ENEMY_CHAMPIONS'
+
 export type ClientConnectionStatus =
   | 'CONNECTED'
   | 'DISCONNECTED'
@@ -145,6 +147,7 @@ export interface ExclusionReasonCount {
 }
 
 export interface MatchupPreviewSnapshot {
+  matchupMode: MatchupMode
   cachedMatchCount: number
   eligibleMatchCount: number
   excludedMatchCount: number
@@ -187,6 +190,7 @@ export interface AppSnapshot {
   currentPlayer: CurrentPlayerSnapshot | null
   activePlayerSource: ActivePlayerSource
   rankedScope: RankedScope
+  matchupMode: MatchupMode
   playerLookup: PlayerLookupSnapshot
   database: DatabaseSnapshot
   recentScan: RecentScanSnapshot
@@ -201,6 +205,7 @@ export interface AppBridge {
   selectPlayerByExactName(exactName: string): Promise<AppSnapshot>
   selectLoggedInPlayer(): Promise<AppSnapshot>
   setRankedScope(scope: RankedScope): Promise<AppSnapshot>
+  setMatchupMode(mode: MatchupMode): Promise<AppSnapshot>
   refreshStaticData(): Promise<AppSnapshot>
   scanRecentMatches(): Promise<AppSnapshot>
   startOrResumeSeasonScan(): Promise<AppSnapshot>

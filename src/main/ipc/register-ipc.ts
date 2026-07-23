@@ -10,6 +10,7 @@ const CHANNELS = {
   selectPlayerByExactName: 'player:select-exact',
   selectLoggedInPlayer: 'player:select-logged-in',
   setRankedScope: 'ranked-scope:set',
+  setMatchupMode: 'matchup-mode:set',
   refreshStaticData: 'static-data:refresh',
   scanRecentMatches: 'matches:scan-recent',
   startOrResumeSeasonScan: 'matches:scan-season-start-resume',
@@ -19,15 +20,17 @@ const CHANNELS = {
 } as const
 
 const positionSchema = z.enum(['TOP', 'JUNGLE', 'MIDDLE', 'BOTTOM', 'UTILITY'])
+const enemyPositionSchema = z.enum(['TOP', 'JUNGLE', 'MIDDLE', 'BOTTOM', 'UTILITY', 'ALL'])
 
 const exactPlayerNameSchema = z.string().trim().min(3).max(128)
 const rankedScopeSchema = z.enum(['SOLO_DUO', 'SOLO_DUO_AND_FLEX'])
+const matchupModeSchema = z.enum(['POSITIONAL', 'ALL_ENEMY_CHAMPIONS'])
 
 const matchupMatchesRequestSchema = z
   .object({
     playerPosition: positionSchema,
     playerChampionId: z.number().int().positive(),
-    enemyPosition: positionSchema,
+    enemyPosition: enemyPositionSchema,
     enemyChampionId: z.number().int().positive()
   })
   .strict()
@@ -64,6 +67,13 @@ export function registerIpc(applicationService: ApplicationService): void {
   ipcMain.handle(CHANNELS.setRankedScope, (_event, rawScope: unknown) => {
     const rankedScope = rankedScopeSchema.parse(rawScope)
     const snapshot = applicationService.setRankedScope(rankedScope)
+    publishSnapshot(snapshot)
+    return snapshot
+  })
+
+  ipcMain.handle(CHANNELS.setMatchupMode, (_event, rawMode: unknown) => {
+    const matchupMode = matchupModeSchema.parse(rawMode)
+    const snapshot = applicationService.setMatchupMode(matchupMode)
     publishSnapshot(snapshot)
     return snapshot
   })

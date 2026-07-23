@@ -3,6 +3,7 @@ import type {
   CurrentPlayerSnapshot,
   MatchupMatchListSnapshot,
   MatchupMatchesRequest,
+  MatchupMode,
   MatchupPreviewSnapshot,
   SeasonScanSnapshot,
   SeasonScanStatus
@@ -35,8 +36,12 @@ const PENDING_SEASON_KEY = 'CURRENT_PENDING'
 
 type SnapshotPublisher = (snapshot: AppSnapshot) => void
 
-function emptyMatchupPreview(rankedScope: RankedScope = 'SOLO_DUO'): MatchupPreviewSnapshot {
+function emptyMatchupPreview(
+  rankedScope: RankedScope = 'SOLO_DUO',
+  matchupMode: MatchupMode = 'POSITIONAL'
+): MatchupPreviewSnapshot {
   return {
+    matchupMode,
     cachedMatchCount: 0,
     eligibleMatchCount: 0,
     excludedMatchCount: 0,
@@ -232,6 +237,7 @@ export class ApplicationService {
       currentPlayer: null,
       activePlayerSource: 'LOGGED_IN',
       rankedScope: 'SOLO_DUO',
+      matchupMode: 'POSITIONAL',
       playerLookup: {
         status: 'IDLE',
         query: '',
@@ -246,7 +252,7 @@ export class ApplicationService {
       },
       recentScan: emptyRecentScan(),
       seasonScan: emptySeasonScan(),
-      matchupPreview: emptyMatchupPreview('SOLO_DUO'),
+      matchupPreview: emptyMatchupPreview('SOLO_DUO', 'POSITIONAL'),
       staticData: {
         status: 'IDLE',
         version: null,
@@ -295,7 +301,8 @@ export class ApplicationService {
       this.activePlayerProfileId,
       request,
       this.activeSeasonKey(),
-      this.snapshot.rankedScope
+      this.snapshot.rankedScope,
+      this.snapshot.matchupMode
     )
   }
 
@@ -333,6 +340,18 @@ export class ApplicationService {
     return this.getSnapshot()
   }
 
+  setMatchupMode(matchupMode: MatchupMode): AppSnapshot {
+    if (this.snapshot.matchupMode === matchupMode) return this.getSnapshot()
+
+    this.snapshot = {
+      ...this.snapshot,
+      matchupMode
+    }
+
+    this.refreshMatchupPreview()
+    return this.getSnapshot()
+  }
+
   private activeSeasonKey(): string | null {
     const key = this.snapshot.seasonScan.seasonKey
     return key && key !== PENDING_SEASON_KEY ? key : null
@@ -346,7 +365,7 @@ export class ApplicationService {
     if (!this.activePlayerProfileId) {
       this.snapshot = {
         ...this.snapshot,
-        matchupPreview: emptyMatchupPreview(this.snapshot.rankedScope)
+        matchupPreview: emptyMatchupPreview(this.snapshot.rankedScope, this.snapshot.matchupMode)
       }
       return
     }
@@ -354,7 +373,8 @@ export class ApplicationService {
     const preview = this.matchupStatsRepository.getPreview(
       this.activePlayerProfileId,
       this.activeSeasonKey(),
-      this.snapshot.rankedScope
+      this.snapshot.rankedScope,
+      this.snapshot.matchupMode
     )
 
     const status = this.snapshot.seasonScan.status
@@ -480,7 +500,7 @@ export class ApplicationService {
         rankedScope: 'SOLO_DUO',
         seasonScan: emptySeasonScan(),
         recentScan: emptyRecentScan(),
-        matchupPreview: emptyMatchupPreview('SOLO_DUO')
+        matchupPreview: emptyMatchupPreview('SOLO_DUO', this.snapshot.matchupMode)
       }
       return this.getSnapshot()
     }

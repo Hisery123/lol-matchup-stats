@@ -1,6 +1,6 @@
 {
   "name": "lol-matchup-stats",
-  "version": "0.9.0",
+  "version": "0.10.1",
   "private": true,
   "description": "Tencent China League of Legends personal matchup statistics desktop app",
   "main": "./out/main/index.js",

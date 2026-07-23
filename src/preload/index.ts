@@ -5,6 +5,7 @@ import type {
   AppSnapshot,
   MatchupMatchListSnapshot,
   MatchupMatchesRequest,
+  MatchupMode,
   RankedScope
 } from '../shared/contracts'
 
@@ -14,6 +15,7 @@ const CHANNELS = {
   selectPlayerByExactName: 'player:select-exact',
   selectLoggedInPlayer: 'player:select-logged-in',
   setRankedScope: 'ranked-scope:set',
+  setMatchupMode: 'matchup-mode:set',
   refreshStaticData: 'static-data:refresh',
   scanRecentMatches: 'matches:scan-recent',
   startOrResumeSeasonScan: 'matches:scan-season-start-resume',
@@ -37,6 +39,9 @@ const api: AppBridge = {
 
   setRankedScope: (rankedScope: RankedScope) =>
     ipcRenderer.invoke(CHANNELS.setRankedScope, rankedScope) as Promise<AppSnapshot>,
+
+  setMatchupMode: (matchupMode: MatchupMode) =>
+    ipcRenderer.invoke(CHANNELS.setMatchupMode, matchupMode) as Promise<AppSnapshot>,
 
   refreshStaticData: () =>
     ipcRenderer.invoke(CHANNELS.refreshStaticData) as Promise<AppSnapshot>,

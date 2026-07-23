@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 import type {
   AppSnapshot,
   ChampionStaticData,
   MatchupMatchListSnapshot,
+  MatchupMode,
   MatchupPreviewGroup,
   MatchupPreviewRow,
   RankedScope
@@ -40,6 +41,8 @@ const scanning = ref(false)
 const scopeChanging = ref(false)
 const seasonCommandPending = ref(false)
 const sortMode = ref<SortMode>('GAMES_DESC')
+const selectedGroupKey = ref<string | null>(null)
+const matchupModeChanging = ref(false)
 const detailOpen = ref(false)
 const detailLoading = ref(false)
 const detailError = ref<string | null>(null)
@@ -187,6 +190,28 @@ const sortedGroups = computed<DisplayGroup[]>(() => {
   }))
 })
 
+const selectedGroup = computed<DisplayGroup | null>(() => {
+  const groups = sortedGroups.value
+  if (!groups.length) return null
+
+  const selected = groups.find((group) => groupKeyFor(group) === selectedGroupKey.value)
+  return selected ?? groups[0] ?? null
+})
+
+const selectedGroupRecordCount = computed(() =>
+  selectedGroup.value?.sections.reduce((sum, section) => sum + section.recordCount, 0) ?? 0
+)
+
+const matchupModeLabelText = computed(() =>
+  snapshot.value?.matchupMode === 'ALL_ENEMY_CHAMPIONS'
+    ? '敌方全部英雄'
+    : '常规分路对位'
+)
+
+function groupKeyFor(group: Pick<DisplayGroup, 'playerPosition' | 'playerChampionId'>): string {
+  return `${group.playerPosition}:${group.playerChampionId}`
+}
+
 function compareMatchups(left: MatchupPreviewRow, right: MatchupPreviewRow): number {
   if (sortMode.value === 'WIN_RATE_DESC') {
     return right.winRate - left.winRate || right.games - left.games
@@ -204,6 +229,18 @@ function enemyPositionOrder(playerPosition: string): string[] {
 }
 
 function buildSections(group: MatchupPreviewGroup): MatchupSection[] {
+  if (snapshot.value?.matchupMode === 'ALL_ENEMY_CHAMPIONS') {
+    const matchups = [...group.matchups].sort(compareMatchups)
+    return [
+      {
+        enemyPosition: 'ALL',
+        title: '敌方全部英雄',
+        recordCount: matchups.reduce((sum, row) => sum + row.games, 0),
+        matchups
+      }
+    ].filter((section) => section.matchups.length > 0)
+  }
+
   const preferredOrder = enemyPositionOrder(group.playerPosition)
   const observedPositions = [...new Set(group.matchups.map((row) => row.enemyPosition))]
   const positions = [
@@ -250,7 +287,8 @@ function positionLabel(position: string): string {
     JUNGLE: '打野',
     MIDDLE: '中路',
     BOTTOM: 'ADC',
-    UTILITY: '辅助'
+    UTILITY: '辅助',
+    ALL: '任意位置'
   }
   return labels[position] ?? position
 }
@@ -333,6 +371,18 @@ async function changeRankedScope(rankedScope: RankedScope): Promise<void> {
   }
 }
 
+async function changeMatchupMode(matchupMode: MatchupMode): Promise<void> {
+  if (matchupModeChanging.value || snapshot.value?.matchupMode === matchupMode) return
+
+  matchupModeChanging.value = true
+  detailOpen.value = false
+  try {
+    snapshot.value = await window.lolMatchup.setMatchupMode(matchupMode)
+  } finally {
+    matchupModeChanging.value = false
+  }
+}
+
 async function scanRecent(): Promise<void> {
   const startedFor = snapshot.value?.currentPlayer?.exactName ?? null
   scanning.value = true
@@ -395,6 +445,24 @@ function closeDetail(): void {
   detailOpen.value = false
 }
 
+
+watch(
+  sortedGroups,
+  (groups) => {
+    if (!groups.length) {
+      selectedGroupKey.value = null
+      detailOpen.value = false
+      return
+    }
+
+    if (!selectedGroupKey.value || !groups.some((group) => groupKeyFor(group) === selectedGroupKey.value)) {
+      selectedGroupKey.value = groupKeyFor(groups[0]!)
+      detailOpen.value = false
+    }
+  },
+  { immediate: true }
+)
+
 onMounted(async () => {
   snapshot.value = await window.lolMatchup.getSnapshot()
 
@@ -413,7 +481,7 @@ onBeforeUnmount(() => unsubscribe?.())
   <main class="shell">
     <header class="hero">
       <div>
-        <p class="eyebrow">v0.9.0 · 群友测试版</p>
+        <p class="eyebrow">v0.10.0 · 群友测试版</p>
         <h1>LOL 个人对位统计</h1>
         <p class="subtitle">
           登录哪个国服大区，就可以精确查询该大区的其他玩家，并为每个玩家独立扫描与缓存统计。
@@ -650,13 +718,37 @@ onBeforeUnmount(() => unsubscribe?.())
         <div class="card-title-row stats-heading">
           <div>
             <h2>对位统计 · {{ rankedScopeLabelText }}</h2>
-            <p class="muted compact">点击任意对位行，可以查看组成该统计的具体比赛。</p>
+            <p class="muted compact">先选择英雄，再查看该英雄的常规分路对位或敌方全部英雄胜率。</p>
             <p
               class="static-data-status compact"
               :data-status="snapshot?.staticData.status"
             >
               {{ snapshot?.staticData.message ?? 'Data Dragon 尚未加载。' }}
             </p>
+          </div>
+
+          <div class="matchup-mode-control">
+            <span>统计视角</span>
+            <div class="mode-toggle">
+              <button
+                type="button"
+                class="mode-option"
+                :class="{ active: snapshot?.matchupMode === 'POSITIONAL' }"
+                :disabled="matchupModeChanging"
+                @click="changeMatchupMode('POSITIONAL')"
+              >
+                常规分路对位
+              </button>
+              <button
+                type="button"
+                class="mode-option"
+                :class="{ active: snapshot?.matchupMode === 'ALL_ENEMY_CHAMPIONS' }"
+                :disabled="matchupModeChanging"
+                @click="changeMatchupMode('ALL_ENEMY_CHAMPIONS')"
+              >
+                敌方全部英雄
+              </button>
+            </div>
           </div>
 
           <label class="sort-control">
@@ -679,39 +771,66 @@ onBeforeUnmount(() => unsubscribe?.())
           </span>
         </div>
 
-        <div v-if="sortedGroups.length" class="matchup-groups">
-          <section
-            v-for="group in sortedGroups"
-            :key="`${group.playerPosition}:${group.playerChampionId}`"
-            class="matchup-group"
-          >
+        <div v-if="sortedGroups.length" class="champion-focus-layout">
+          <aside class="champion-picker" aria-label="已使用英雄列表">
+            <div class="champion-picker-header">
+              <strong>已使用英雄</strong>
+              <span>{{ sortedGroups.length }} 个英雄/位置</span>
+            </div>
+
+            <button
+              v-for="group in sortedGroups"
+              :key="groupKeyFor(group)"
+              class="champion-choice"
+              :class="{ active: groupKeyFor(group) === selectedGroupKey }"
+              type="button"
+              @click="selectedGroupKey = groupKeyFor(group)"
+            >
+              <img
+                v-if="championImageUrl(group.playerChampionId)"
+                class="champion-icon"
+                loading="lazy"
+                :src="championImageUrl(group.playerChampionId) ?? undefined"
+                :alt="championLabel(group.playerChampionName, group.playerChampionId)"
+                @error="hideBrokenImage"
+              />
+              <span class="champion-choice-main">
+                <strong>{{ championLabel(group.playerChampionName, group.playerChampionId) }}</strong>
+                <small>{{ positionLabel(group.playerPosition) }}</small>
+              </span>
+              <span class="champion-choice-games">{{ group.games }}场</span>
+            </button>
+          </aside>
+
+          <section v-if="selectedGroup" class="matchup-group focused-matchup-group">
             <header class="matchup-group-header">
               <div class="group-champion">
                 <img
-                  v-if="championImageUrl(group.playerChampionId)"
+                  v-if="championImageUrl(selectedGroup.playerChampionId)"
                   class="champion-icon champion-icon-large"
                   loading="lazy"
-                  :src="championImageUrl(group.playerChampionId) ?? undefined"
-                  :alt="championLabel(group.playerChampionName, group.playerChampionId)"
+                  :src="championImageUrl(selectedGroup.playerChampionId) ?? undefined"
+                  :alt="championLabel(selectedGroup.playerChampionName, selectedGroup.playerChampionId)"
                   @error="hideBrokenImage"
                 />
                 <div>
-                  <span class="position-chip">{{ positionLabel(group.playerPosition) }}</span>
-                  <strong>{{ championLabel(group.playerChampionName, group.playerChampionId) }}</strong>
+                  <span class="position-chip">{{ positionLabel(selectedGroup.playerPosition) }}</span>
+                  <strong>{{ championLabel(selectedGroup.playerChampionName, selectedGroup.playerChampionId) }}</strong>
+                  <small class="selected-mode-note">{{ matchupModeLabelText }} · {{ selectedGroupRecordCount }} 条记录</small>
                 </div>
               </div>
-              <span class="group-games">{{ group.games }} 场</span>
+              <span class="group-games">{{ selectedGroup.games }} 场</span>
             </header>
 
             <div class="matchup-sections">
               <section
-                v-for="section in group.sections"
+                v-for="section in selectedGroup.sections"
                 :key="section.enemyPosition"
                 class="enemy-section"
               >
                 <div class="enemy-section-header">
                   <strong>{{ section.title }}</strong>
-                  <span>{{ section.recordCount }} 条对位记录</span>
+                  <span>{{ section.recordCount }} 条记录</span>
                 </div>
 
                 <div class="matchup-table">
@@ -723,7 +842,7 @@ onBeforeUnmount(() => unsubscribe?.())
                     :key="`${row.enemyPosition}:${row.enemyChampionId}`"
                     class="matchup-row matchup-row-button split-row"
                     type="button"
-                    @click="openMatchup(group, row)"
+                    @click="openMatchup(selectedGroup, row)"
                   >
                     <span class="enemy-name-cell">
                       <img
@@ -747,7 +866,7 @@ onBeforeUnmount(() => unsubscribe?.())
           </section>
         </div>
 
-        <p v-else class="empty preview-empty">扫描至少一场可统计的单双排比赛后，这里会出现对位数据。</p>
+        <p v-else class="empty preview-empty">扫描至少一场可统计的排位比赛后，这里会出现可选择的英雄列表。</p>
 
         <div v-if="snapshot?.matchupPreview.exclusionReasons.length" class="exclusions">
           <strong>排除原因：</strong>
